@@ -27,7 +27,11 @@ from llama_index.core.vector_stores.types import (
     VectorStoreQuery,
     VectorStoreQueryResult,
 )
-from llama_index.core.vector_stores.utils import metadata_dict_to_node, node_to_metadata_dict
+from llama_index.core.vector_stores.utils import (
+    build_metadata_filter_fn,
+    metadata_dict_to_node,
+    node_to_metadata_dict,
+)
 from pydantic import PrivateAttr
 
 if TYPE_CHECKING:
@@ -124,12 +128,17 @@ class MemoryVectorStore(BasePydanticVectorStore):
         self._rows = [row for row in self._rows if row["metadata"]["ref_doc_id"] != ref_doc_id]
 
     def query(self, query: VectorStoreQuery, **kwargs: Any) -> VectorStoreQueryResult:
+        rows = {row["node_id"]: row for row in self._rows}
+        # The same filter function LlamaIndex's own file store uses.
+        matches = build_metadata_filter_fn(lambda node_id: rows[node_id]["metadata"], query.filters)
+
         def similarity(row: dict[str, Any]) -> float:
             a, b = query.query_embedding or [], row["embedding"]
             norms = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
             return sum(x * y for x, y in zip(a, b)) / norms if norms else 0.0
 
-        best = sorted(self._rows, key=similarity, reverse=True)[: query.similarity_top_k]
+        candidates = [row for row in self._rows if matches(row["node_id"])]
+        best = sorted(candidates, key=similarity, reverse=True)[: query.similarity_top_k]
         return VectorStoreQueryResult(
             nodes=[metadata_dict_to_node(row["metadata"], text=row["text"]) for row in best],
             similarities=[similarity(row) for row in best],
