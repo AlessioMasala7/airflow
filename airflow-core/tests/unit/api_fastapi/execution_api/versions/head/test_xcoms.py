@@ -2072,6 +2072,48 @@ class TestXComsDeleteEndpoint:
         with create_session(scoped=False) as verify:
             assert XComModelV2.get_for_attempt(ti.id, "xcom_1", session=verify) is not None
 
+    def test_xcoms_bulk_delete_endpoint(self, client, create_task_instance, authenticate_as, session):
+        """Test that multiple XCom keys are deleted in a single bulk DELETE request."""
+        ti = create_task_instance()
+        ti.xcom_push(key="xcom_1", value='"value1"', session=session)
+        ti.xcom_push(key="xcom_2", value='"value2"', session=session)
+        ti.xcom_push(key="keep_me", value='"value3"', session=session)
+        session.commit()
+        authenticate_as(ti)
+
+        response = client.request(
+            "DELETE",
+            f"/execution/xcoms/{ti.dag_id}/{ti.run_id}/{ti.task_id}",
+            json=["xcom_1", "xcom_2"],
+        )
+
+        assert response.status_code == 200
+        assert response.json() == {"message": "Deleted 2 XComs."}
+
+        with create_session(scoped=False) as verify:
+            assert XComModelV2.get_for_attempt(ti.id, "xcom_1", session=verify) is None
+            assert XComModelV2.get_for_attempt(ti.id, "xcom_2", session=verify) is None
+            assert XComModelV2.get_for_attempt(ti.id, "keep_me", session=verify) is not None
+
+    def test_xcoms_bulk_delete_rejects_reserved_key(
+        self, client, create_task_instance, authenticate_as, session
+    ):
+        ti = create_task_instance()
+        ti.xcom_push(key="xcom_1", value='"value1"', session=session)
+        session.commit()
+        authenticate_as(ti)
+
+        response = client.request(
+            "DELETE",
+            f"/execution/xcoms/{ti.dag_id}/{ti.run_id}/{ti.task_id}",
+            json=["xcom_1", EXTERNAL_CLEAR_TARGET_XCOM_KEY],
+        )
+
+        assert response.status_code == 400
+        assert response.json()["detail"] == "Reserved XCom key"
+        with create_session(scoped=False) as verify:
+            assert XComModelV2.get_for_attempt(ti.id, "xcom_1", session=verify) is not None
+
 
 class TestXComTeamAccess:
     """Multi-team isolation for the Execution API XCom routes (no cross-team sharing)."""

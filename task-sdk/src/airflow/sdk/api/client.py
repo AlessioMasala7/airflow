@@ -21,6 +21,7 @@ import logging
 import ssl
 import sys
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 from functools import cache
 from http import HTTPStatus
@@ -850,6 +851,26 @@ class XComOperations:
         # Any error from the server will anyway be propagated down to the supervisor,
         # so we choose to send a generic response to the supervisor over the server response to
         # decouple from the server response string
+        return OKResponse(ok=True)
+
+    def delete_many(
+        self,
+        dag_id: str,
+        run_id: str,
+        task_id: str,
+        keys: Sequence[str],
+        map_index: int | None = None,
+    ) -> OKResponse:
+        """Delete multiple XCom keys for a task instance in a single API request."""
+        params: dict[str, str | int] = {}
+        if map_index is not None and map_index >= 0:
+            params["map_index"] = map_index
+        self.client.request(
+            "DELETE",
+            _path("xcoms", dag_id, run_id, task_id),
+            params=params,
+            json=list(keys),
+        )
         return OKResponse(ok=True)
 
     def get_sequence_item(

@@ -34,6 +34,7 @@ from airflow.sdk.bases.skipmixin import XCOM_SKIPMIXIN_KEY
 from airflow.sdk.exceptions import XComNotFound
 from airflow.sdk.execution_time.comms import (
     DeleteXCom,
+    DeleteXComs,
     GetXCom,
     GetXComSequenceSlice,
     SetXCom,
@@ -820,6 +821,41 @@ class BaseXCom:
             ),
         )
         cls.purge(xcom_result)
+
+    @classmethod
+    def delete_many(
+        cls,
+        keys: Sequence[str],
+        task_id: str,
+        dag_id: str,
+        run_id: str,
+        map_index: int | None = None,
+    ) -> None:
+        """Delete multiple XCom entries in a single request when using the default purge."""
+        if not keys:
+            return
+        if cls.purge is not BaseXCom.purge:
+            for key in keys:
+                cls.delete(
+                    key=key,
+                    task_id=task_id,
+                    dag_id=dag_id,
+                    run_id=run_id,
+                    map_index=map_index,
+                )
+            return
+
+        from airflow.sdk.execution_time.task_runner import SUPERVISOR_COMMS
+
+        SUPERVISOR_COMMS.send(
+            DeleteXComs(
+                keys=list(keys),
+                dag_id=dag_id,
+                task_id=task_id,
+                run_id=run_id,
+                map_index=map_index,
+            ),
+        )
 
 
 class IndexRanges:

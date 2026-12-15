@@ -87,7 +87,6 @@ def has_xcom_access(
     dag_id: str,
     run_id: str,
     task_id: str,
-    xcom_key: Annotated[str, Path(alias="key", min_length=1)],
     request: Request,
     session: SessionDep,
     token: ExecutionToken = CurrentExecutionToken,
@@ -113,6 +112,7 @@ def has_xcom_access(
     from airflow.configuration import conf
 
     write = request.method not in {"GET", "HEAD", "OPTIONS"}
+    xcom_key = request.path_params.get("key")
 
     log.debug(
         "Checking %s XCom access for task instance '%s' to XCom '%s' on dag '%s'",
@@ -950,6 +950,51 @@ def delete_xcom(
             session=session,
         )
     return {"message": f"XCom with key: {key} successfully deleted."}
+
+
+@router.delete(
+    "/{dag_id}/{run_id}/{task_id}",
+    responses=create_openapi_http_exception_doc(
+        [
+            (
+                status.HTTP_400_BAD_REQUEST,
+                "A key is reserved, or the target is in a loop the caller is not in",
+            ),
+            (status.HTTP_409_CONFLICT, "Several live task instances match the producer"),
+        ]
+    ),
+    description="Delete multiple XCom values for a task instance",
+)
+def delete_xcoms(
+    session: SessionDep,
+    dag_bag: DagBagDep,
+    dag_id: str,
+    run_id: str,
+    task_id: str,
+    keys: Annotated[list[str], Body(min_length=1)],
+    map_index: Annotated[int, Query()] = -1,
+    token=_TriggerAwareTIToken,
+):
+    """Delete multiple XCom values for a task instance."""
+    for key in keys:
+        reject_reserved_xcom_key(key)
+
+    owner = _find_writer_id(
+        token,
+        dag_id=dag_id,
+        run_id=run_id,
+        task_id=task_id,
+        map_index=map_index,
+        dag_bag=dag_bag,
+        session=session,
+    )
+    if owner is not None:
+        XComModel.delete_for_attempts(
+            producer_ids=select(TaskInstance.id).where(TaskInstance.id == owner),
+            keys=keys,
+            session=session,
+        )
+    return {"message": f"Deleted {len(keys)} XComs."}
 
 
 def _find_writer_id(

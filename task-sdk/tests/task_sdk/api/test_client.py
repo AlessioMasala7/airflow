@@ -1651,6 +1651,27 @@ class TestXCOMOperations:
         )
         assert result == OKResponse(ok=True)
 
+    def test_xcoms_delete_many(self):
+        def handle_request(request: httpx2.Request) -> httpx2.Response:
+            if (
+                request.method == "DELETE"
+                and request.url.path == "/xcoms/dag_id/run_id/task_id"
+                and request.url.params.get("map_index") == "2"
+            ):
+                assert json.loads(request.read()) == ["key1", "key2"]
+                return httpx2.Response(status_code=200, json={"message": "Deleted 2 XComs."})
+            return httpx2.Response(status_code=400, json={"detail": "Bad Request"})
+
+        client = make_client(transport=httpx2.MockTransport(handle_request))
+        result = client.xcoms.delete_many(
+            dag_id="dag_id",
+            run_id="run_id",
+            task_id="task_id",
+            keys=["key1", "key2"],
+            map_index=2,
+        )
+        assert result == OKResponse(ok=True)
+
 
 class TestConnectionOperations:
     """

@@ -40,6 +40,7 @@ from airflow.sdk.bases.xcom import (
 from airflow.sdk.exceptions import XComNotFound
 from airflow.sdk.execution_time.comms import (
     DeleteXCom,
+    DeleteXComs,
     GetXCom,
     GetXComSequenceSlice,
     SetXCom,
@@ -113,6 +114,51 @@ class TestBaseXCom:
             mock.call(GetXCom(key="key", task_id="task", dag_id="dag", run_id="run", map_index=-1)),
             mock.call(DeleteXCom(key="key", task_id="task", dag_id="dag", run_id="run")),
         ]
+
+    def test_delete_many_sends_single_bulk_message(self, mock_supervisor_comms):
+        BaseXCom.delete_many(
+            keys=["k1", "k2", "k3"],
+            task_id="test_task",
+            dag_id="test_dag",
+            run_id="test_run",
+            map_index=2,
+        )
+
+        mock_supervisor_comms.send.assert_called_once_with(
+            DeleteXComs(
+                keys=["k1", "k2", "k3"],
+                dag_id="test_dag",
+                task_id="test_task",
+                run_id="test_run",
+                map_index=2,
+            )
+        )
+
+    def test_delete_many_empty_keys_is_noop(self, mock_supervisor_comms):
+        BaseXCom.delete_many(keys=[], task_id="test_task", dag_id="test_dag", run_id="test_run")
+        mock_supervisor_comms.send.assert_not_called()
+
+    def test_delete_many_with_custom_purge_deletes_individually(self, mock_supervisor_comms):
+        class CustomPurgeXCom(BaseXCom):
+            purged: list[Any] = []
+
+            @classmethod
+            def purge(cls, xcom: XComResult, *args) -> None:
+                cls.purged.append(xcom.key)
+
+        mock_supervisor_comms.send.side_effect = [
+            XComResult(key="k1", value="v1"),
+            None,
+            XComResult(key="k2", value="v2"),
+            None,
+        ]
+        CustomPurgeXCom.delete_many(
+            keys=["k1", "k2"],
+            task_id="test_task",
+            dag_id="test_dag",
+            run_id="test_run",
+        )
+        assert CustomPurgeXCom.purged == ["k1", "k2"]
 
     def test_get_one_without_map_index_loads_each_of_a_mapped_tasks_values(self, mock_supervisor_comms):
         """A mapped task's values are answered as a slice, and loaded one by one."""

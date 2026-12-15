@@ -52,6 +52,7 @@ from airflow.sdk.execution_time.comms import (
     DeleteAssetStateStoreByUri,
     DeleteVariable,
     DeleteXCom,
+    DeleteXComs,
     GetAssetStateStoreByName,
     GetAssetStateStoreByUri,
     GetConnection,
@@ -212,6 +213,18 @@ def handle_delete_xcom(client: Client, msg: DeleteXCom) -> tuple[BaseModel | Non
         msg.run_id,
         msg.task_id,
         msg.key,
+        msg.map_index,
+    )
+    return None, {}
+
+
+def handle_delete_xcoms(client: Client, msg: DeleteXComs) -> tuple[BaseModel | None, dict[str, bool]]:
+    """Delete multiple XCom values in a single request."""
+    client.xcoms.delete_many(
+        msg.dag_id,
+        msg.run_id,
+        msg.task_id,
+        msg.keys,
         msg.map_index,
     )
     return None, {}

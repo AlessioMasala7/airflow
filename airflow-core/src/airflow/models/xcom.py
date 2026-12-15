@@ -20,7 +20,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
@@ -201,10 +201,19 @@ class _XComOperations:
         cls,
         *,
         producer_ids: Select,
-        key: str | None,
+        key: str | None = None,
+        keys: Collection[str] | None = None,
         session: Session = NEW_SESSION,
     ) -> None:
         from airflow.models.taskinstance import LegacyTaskDataOwner
+
+        if key is not None and keys is not None:
+            raise ValueError("Pass either `key` or `keys`, not both.")
+        key_list: list[str] | None = None
+        if keys is not None:
+            key_list = list(keys)
+            if not key_list:
+                return
 
         owner = LegacyTaskDataOwner.__table__
         legacy = XComModelV1.__table__
@@ -221,6 +230,9 @@ class _XComOperations:
         if key is not None:
             v1_delete = v1_delete.where(legacy.c.key == key)
             v2_delete = v2_delete.where(XComModelV2.key == key)
+        elif key_list is not None:
+            v1_delete = v1_delete.where(legacy.c.key.in_(key_list))
+            v2_delete = v2_delete.where(XComModelV2.key.in_(key_list))
         session.execute(v1_delete.execution_options(include_all_attempts=True))
         session.execute(v2_delete.execution_options(synchronize_session="fetch", include_all_attempts=True))
 

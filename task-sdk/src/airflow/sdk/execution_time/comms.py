@@ -1096,6 +1096,15 @@ class DeleteXCom(BaseModel):
     type: Literal["DeleteXCom"] = "DeleteXCom"
 
 
+class DeleteXComs(BaseModel):
+    keys: list[str]
+    dag_id: str
+    run_id: str
+    task_id: str
+    map_index: int | None = None
+    type: Literal["DeleteXComs"] = "DeleteXComs"
+
+
 class GetTaskStateStore(BaseModel):
     ti_id: UUID
     key: str
@@ -1399,6 +1408,7 @@ ToSupervisor = Annotated[
     | DeleteAssetStateStoreByUri
     | DeleteTaskStateStore
     | DeleteXCom
+    | DeleteXComs
     | GetAssetByName
     | GetAssetByUri
     | GetAssetsByAlias

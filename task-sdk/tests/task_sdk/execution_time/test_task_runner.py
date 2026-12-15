@@ -5568,34 +5568,16 @@ class TestRuntimeTaskInstance:
             xcom_keys_to_clear=["key1", "key2", "key3"],
         )
 
-        with mock.patch.object(XCom, "delete") as mock_delete:
+        with mock.patch.object(XCom, "delete_many") as mock_delete_many:
             run(runtime_ti, context=runtime_ti.get_template_context(), log=mock.MagicMock())
 
-            # Verify that XCom.delete was called for each key with the correct map_index
-            expected_calls = [
-                mock.call(
-                    key="key1",
-                    dag_id=runtime_ti.dag_id,
-                    task_id=runtime_ti.task_id,
-                    run_id=runtime_ti.run_id,
-                    map_index=map_index,
-                ),
-                mock.call(
-                    key="key2",
-                    dag_id=runtime_ti.dag_id,
-                    task_id=runtime_ti.task_id,
-                    run_id=runtime_ti.run_id,
-                    map_index=map_index,
-                ),
-                mock.call(
-                    key="key3",
-                    dag_id=runtime_ti.dag_id,
-                    task_id=runtime_ti.task_id,
-                    run_id=runtime_ti.run_id,
-                    map_index=map_index,
-                ),
-            ]
-            mock_delete.assert_has_calls(expected_calls)
+            mock_delete_many.assert_called_once_with(
+                keys=["key1", "key2", "key3"],
+                dag_id=runtime_ti.dag_id,
+                task_id=runtime_ti.task_id,
+                run_id=runtime_ti.run_id,
+                map_index=map_index,
+            )
 
     def test_xcom_clearing_without_keys_to_clear(self, create_runtime_ti, mock_supervisor_comms):
         """Test that no XCom clearing occurs when xcom_keys_to_clear is empty."""
@@ -5604,10 +5586,10 @@ class TestRuntimeTaskInstance:
 
         assert runtime_ti._ti_context_from_server.xcom_keys_to_clear is None
 
-        with mock.patch.object(XCom, "delete") as mock_delete:
+        with mock.patch.object(XCom, "delete_many") as mock_delete_many:
             run(runtime_ti, context=runtime_ti.get_template_context(), log=mock.MagicMock())
 
-            mock_delete.assert_not_called()
+            mock_delete_many.assert_not_called()
 
     def test_xcom_push_pull_with_slash_in_key(self, create_runtime_ti, mock_supervisor_comms):
         """

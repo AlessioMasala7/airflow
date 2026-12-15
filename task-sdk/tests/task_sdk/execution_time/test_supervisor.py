@@ -103,6 +103,7 @@ from airflow.sdk.execution_time.comms import (
     DeleteTaskStateStore,
     DeleteVariable,
     DeleteXCom,
+    DeleteXComs,
     DRCount,
     ErrorResponse,
     GetAssetByName,
@@ -2817,6 +2818,21 @@ REQUEST_TEST_CASES = [
             response=OKResponse(ok=True),
         ),
         test_id="delete_xcom",
+    ),
+    RequestTestCase(
+        message=DeleteXComs(
+            dag_id="test_dag",
+            run_id="test_run",
+            task_id="test_task",
+            keys=["k1", "k2"],
+            map_index=2,
+        ),
+        client_mock=ClientMock(
+            method_path="xcoms.delete_many",
+            args=("test_dag", "test_run", "test_task", ["k1", "k2"], 2),
+            response=OKResponse(ok=True),
+        ),
+        test_id="delete_xcoms",
     ),
     RequestTestCase(
         message=RetryTask(
