@@ -138,6 +138,28 @@ class TestCloudWatchRemoteLogIOFromConfig:
         with pytest.raises(ValueError, match="log group ARN"):
             CloudWatchRemoteLogIO.from_config()
 
+    @conf_vars(
+        {
+            ("logging", "base_log_folder"): "/tmp/airflow/logs",
+            ("logging", "remote_base_log_folder"): (
+                "cloudwatch://arn:aws:logs:us-west-2:123456789098:log-group:tasks_group"
+            ),
+            ("logging", "delete_local_logs"): "True",
+            ("logging", "remote_task_handler_kwargs"): (
+                '{"trigger_log_group_arn": "arn:aws:logs:us-east-1:123456789098:log-group:triggers_group"}'
+            ),
+        }
+    )
+    def test_from_config_applies_trigger_log_group_arn(self):
+        subject = CloudWatchRemoteLogIO.from_config()
+
+        assert subject.log_group == "tasks_group"
+        assert subject.region_name == "us-west-2"
+        assert subject.trigger_log_group_arn == "arn:aws:logs:us-east-1:123456789098:log-group:triggers_group"
+        assert subject.trigger_log_group == "triggers_group"
+        assert subject.trigger_region_name == "us-east-1"
+        assert subject.trigger_hook is not subject.hook
+
     def test_provider_registers_cloudwatch_scheme(self):
         from airflow.providers_manager import ProvidersManager
 
@@ -1039,6 +1061,94 @@ class TestCloudwatchTaskHandler:
                 f"[{get_time_str(current_time)}] Third",
             ]
         )
+
+
+class TestCloudWatchTriggerLogGroup:
+    """Verify asset watcher trigger logs route to trigger_log_group_arn when configured (#78739)."""
+
+    TRIGGER_GROUP_ARN = "arn:aws:logs:us-west-2:11111111:log-group:watcher-triggers"
+
+    def test_stream_and_tail_read_asset_watcher_logs_from_trigger_log_group(self):
+        _put_events(
+            "watcher-triggers",
+            {
+                "triggers/trigger_id=7/triggerer_job_id=3/trigger.log": ["watcher line 1", "watcher line 2"],
+            },
+        )
+        _put_events(
+            "tasks",
+            {
+                "dag_id=a/attempt=1.log": ["task line 1"],
+            },
+        )
+
+        subject = _subject(trigger_log_group_arn=self.TRIGGER_GROUP_ARN)
+
+        messages, logs = subject.stream("triggers/trigger_id=7/", None)
+        assert messages == [
+            "Reading remote log from Cloudwatch log_group: watcher-triggers "
+            "log_stream: triggers/trigger_id=7/triggerer_job_id=3/trigger.log"
+        ]
+        assert _events(logs) == ["watcher line 1", "watcher line 2"]
+
+        tail_messages, tail_logs = subject.stream(
+            "triggers/trigger_id=7/triggerer_job_id=3/trigger.log", None, tail_lines=1
+        )
+        assert tail_messages == [
+            "Reading remote log from Cloudwatch log_group: watcher-triggers "
+            "log_stream: triggers/trigger_id=7/triggerer_job_id=3/trigger.log"
+        ]
+        assert _events(tail_logs) == ["watcher line 2"]
+
+        task_messages, task_logs = subject.stream("dag_id=a/attempt=1.log", None)
+        assert task_messages == [
+            "Reading remote log from Cloudwatch log_group: tasks log_stream: dag_id=a/attempt=1.log"
+        ]
+        assert _events(task_logs) == ["task line 1"]
+
+    def test_processors_route_watcher_logs_to_trigger_group_and_tasks_to_main_group(self, tmp_path):
+        subject = _subject(
+            base_log_folder=tmp_path,
+            trigger_log_group_arn=self.TRIGGER_GROUP_ARN,
+        )
+
+        watcher_rel = Path("triggers/trigger_id=9/triggerer_job_id=4/trigger.log")
+        task_rel = Path("dag_id=my_dag/run_id=r1/task_id=t1/attempt=1.log")
+        (tmp_path / watcher_rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / task_rel).parent.mkdir(parents=True, exist_ok=True)
+
+        watcher_logger = mock.MagicMock()
+        watcher_logger._context = {"log_file": str(tmp_path / watcher_rel)}
+        task_logger = mock.MagicMock()
+        task_logger._context = {"log_file": str(tmp_path / task_rel)}
+
+        with (
+            conf_vars({("logging", "base_log_folder"): tmp_path.as_posix()}),
+            mock.patch(
+                "airflow.sdk.log.relative_path_from_logger",
+                side_effect=lambda lg: Path(lg._context["log_file"]).relative_to(tmp_path),
+            ),
+        ):
+            proc = subject.processors[0]
+            proc(watcher_logger, "info", {"event": "watcher event"})
+            proc(task_logger, "info", {"event": "task event"})
+            subject.close()
+
+        _, watcher_logs = subject.stream(watcher_rel.as_posix(), None)
+        _, task_logs = subject.stream(task_rel.as_posix(), None)
+        assert _events(watcher_logs) == ["watcher event"]
+        assert _events(task_logs) == ["task event"]
+
+    def test_task_handler_forwards_trigger_log_group_arn(self, tmp_path):
+        handler = CloudwatchTaskHandler(
+            tmp_path.as_posix(),
+            TASKS_ARN,
+            trigger_log_group_arn=self.TRIGGER_GROUP_ARN,
+        )
+        assert handler.trigger_log_group_arn == self.TRIGGER_GROUP_ARN
+        assert handler.trigger_log_group == "watcher-triggers"
+        assert handler.io.trigger_log_group_arn == self.TRIGGER_GROUP_ARN
+        assert handler.io.trigger_log_group == "watcher-triggers"
 
 
 def generate_log_events(conn, log_group_name, log_stream_name, log_events):
