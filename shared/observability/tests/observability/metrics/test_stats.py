@@ -123,6 +123,13 @@ class TestStats:
             pass
         self.statsd_client.timer.assert_not_called()
 
+    def test_timer_with_invalid_or_overlong_name_returns_noop_context_manager(self):
+        long_stat = f"dagrun.dependency-check.{'a' * 250}"
+        with self.stats.timer(long_stat) as t:
+            pass
+        self.statsd_client.timer.assert_not_called()
+        assert t is not None
+
     def test_timing(self):
         self.stats.timing("empty_timer", 123)
         self.statsd_client.timing.assert_called_once_with("empty_timer", 123)

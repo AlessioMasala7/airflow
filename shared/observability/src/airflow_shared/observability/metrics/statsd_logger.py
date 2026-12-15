@@ -24,10 +24,12 @@ from typing import TYPE_CHECKING, TypeVar, cast
 
 from statsd import StatsClient, UnixSocketStatsClient
 
+from ..exceptions import InvalidStatsNameException
 from .protocols import Timer
 from .validators import (
     PatternAllowListValidator,
     PatternBlockListValidator,
+    get_current_handler_stat_name_func,
     get_validator,
     validate_stat,
 )
@@ -142,7 +144,6 @@ class SafeStatsdLogger:
         return None
 
     @prepare_stat_with_tags
-    @validate_stat
     def timer(
         self,
         stat: str | None = None,
@@ -151,6 +152,15 @@ class SafeStatsdLogger:
         **kwargs,
     ) -> Timer:
         """Timer metric that can be cancelled."""
+        if stat is not None:
+            try:
+                handler_stat_name_func = get_current_handler_stat_name_func(
+                    self.stat_name_handler, self.statsd_influxdb_enabled
+                )
+                stat = handler_stat_name_func(stat)
+            except InvalidStatsNameException:
+                log.exception("Invalid stat name: %s.", stat)
+                return Timer()
         if stat and self.metrics_validator.test(stat):
             return Timer(self.statsd.timer(stat, *args, **kwargs))
         return Timer()

@@ -304,3 +304,47 @@ def test_fetch_logs_from_service_sends_extra_headers_with_its_timeout(requests_g
     headers = requests_get.call_args.kwargs["headers"]
     assert headers["Range"] == "bytes=-100"
     assert headers["Authorization"]
+
+
+class TestFileTaskHandlerLongIdPaths:
+    """Verify 250-char DAG, run, and task IDs produce POSIX-safe log path segments."""
+
+    def test_sanitize_relative_log_path_keeps_normal_paths_unchanged(self):
+        from airflow.utils.log.file_task_handler import _sanitize_relative_log_path
+
+        normal = "dag_id=example_dag/run_id=manual__2026-12-15/task_id=task_1/attempt=1.log"
+        assert _sanitize_relative_log_path(normal) == normal
+
+    def test_sanitize_relative_log_path_bounds_250_char_ids_and_is_collision_free(self, tmp_path):
+        from airflow.utils.log.file_task_handler import _sanitize_relative_log_path
+
+        dag_a = "d" * 250
+        dag_b = "d" * 249 + "x"
+        run_id = "r" * 250
+        task_id = "t" * 250
+
+        path_a = _sanitize_relative_log_path(
+            f"dag_id={dag_a}/run_id={run_id}/task_id={task_id}/attempt=1.log"
+        )
+        path_b = _sanitize_relative_log_path(
+            f"dag_id={dag_b}/run_id={run_id}/task_id={task_id}/attempt=1.log"
+        )
+
+        assert path_a != path_b
+        segments = path_a.split("/")
+        assert len(segments) == 4
+        assert all(len(seg.encode("utf-8")) <= 255 for seg in segments)
+        assert segments[-1] == "attempt=1.log"
+
+        log_file = tmp_path.joinpath(*segments)
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        log_file.write_text("hello log", encoding="utf-8")
+        assert log_file.read_text(encoding="utf-8") == "hello log"
+
+    def test_sanitize_relative_log_path_preserves_extension_for_multibyte_utf8(self):
+        from airflow.utils.log.file_task_handler import _truncate_path_component
+
+        long_name = ("é" * 180) + ".log"
+        truncated = _truncate_path_component(long_name)
+        assert len(truncated.encode("utf-8")) <= 255
+        assert truncated.endswith(".log")

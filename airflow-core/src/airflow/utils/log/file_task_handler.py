@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import heapq
 import io
 import logging
@@ -60,6 +61,55 @@ if TYPE_CHECKING:
     from airflow.models.taskinstance import TaskInstance
 
 CHUNK_SIZE = 1024 * 1024 * 5  # 5MB
+_POSIX_NAME_MAX_BYTES = 255
+
+
+def _truncate_utf8_bytes(text: str, max_bytes: int) -> str:
+    """Truncate *text* so its UTF-8 encoding does not exceed *max_bytes* bytes."""
+    if max_bytes <= 0:
+        return ""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    return encoded[:max_bytes].decode("utf-8", errors="ignore")
+
+
+def _truncate_path_component(
+    component: str,
+    max_bytes: int = _POSIX_NAME_MAX_BYTES,
+    hash_length: int = 16,
+) -> str:
+    """Deterministically bound a single path segment to <= *max_bytes* UTF-8 bytes."""
+    if len(component.encode("utf-8")) <= max_bytes:
+        return component
+
+    digest = hashlib.sha256(component.encode("utf-8")).hexdigest()[:hash_length]
+    stem, ext = os.path.splitext(component)
+    if not ext or len(ext.encode("utf-8")) > 16 or "/" in ext or "\\" in ext:
+        stem, ext = component, ""
+
+    suffix = f"_{digest}{ext}"
+    suffix_bytes = len(suffix.encode("utf-8"))
+    if suffix_bytes >= max_bytes:
+        return digest[:max_bytes]
+
+    truncated_stem = _truncate_utf8_bytes(stem, max_bytes - suffix_bytes)
+    return f"{truncated_stem}{suffix}"
+
+
+def _sanitize_relative_log_path(
+    relative_path: str,
+    max_bytes: int = _POSIX_NAME_MAX_BYTES,
+) -> str:
+    """Bound every segment of a relative log path to <= *max_bytes* UTF-8 bytes."""
+    parts = relative_path.split("/")
+    sanitized = [
+        part if part in ("", ".", "..") else _truncate_path_component(part, max_bytes=max_bytes)
+        for part in parts
+    ]
+    return "/".join(sanitized)
+
+
 DEFAULT_SORT_DATETIME = pendulum.datetime(2000, 1, 1)
 DEFAULT_SORT_TIMESTAMP = int(DEFAULT_SORT_DATETIME.timestamp() * 1000)
 SORT_KEY_OFFSET = 10000000
@@ -527,7 +577,7 @@ class FileTaskHandler(logging.Handler):
         from airflow.utils.log.task_log_address import prepare_task_log_contexts, render_task_log_filename
 
         context = prepare_task_log_contexts([ti], session=session)[ti.id]
-        return render_task_log_filename(ti, try_number, context=context)
+        return _sanitize_relative_log_path(render_task_log_filename(ti, try_number, context=context))
 
     def _get_executor(self, ti: TaskInstance) -> BaseExecutor:
         """
